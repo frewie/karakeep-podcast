@@ -1,0 +1,7 @@
+# Python 3.10+, NVIDIA GPU with CUDA (tested with torch 2.7)
+# Install a CUDA-enabled torch/torchaudio for your platform first, then:
+qwen-tts==0.1.1
+transformers==4.57.3
+numpy<2
+soundfile>=0.12
+# ffmpeg must be on PATH (loudness normalisation + MP3 encoding)

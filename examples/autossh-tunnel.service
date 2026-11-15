@@ -1,0 +1,17 @@
+# Example: publish the feed through a reverse SSH tunnel to a public web host
+# (useful if your server has no public IP). On the public host, proxy HTTPS for
+# your feed domain to 127.0.0.1:<REMOTE_PORT>.
+# Install: cp examples/autossh-tunnel.service ~/.config/systemd/user/ && systemctl --user enable --now autossh-tunnel
+[Unit]
+Description=Reverse SSH tunnel for the podcast feed (<PUBLIC_HOST>:<REMOTE_PORT> -> localhost:3007)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Environment=AUTOSSH_GATETIME=0
+ExecStart=/usr/bin/autossh -M 0 -N -o ServerAliveInterval=30 -o ServerAliveCountMax=3 -o ExitOnForwardFailure=yes -R <REMOTE_PORT>:localhost:3007 <PUBLIC_HOST>
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=default.target

@@ -1,0 +1,71 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 420" width="1280" height="420" font-family="Inter, 'DejaVu Sans', Helvetica, Arial, sans-serif">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#1e2a91"/>
+      <stop offset="0.6" stop-color="#2f2f78"/>
+      <stop offset="1" stop-color="#473a5c"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="0.2" cy="0.45" r="0.45">
+      <stop offset="0" stop-color="#f0c87a" stop-opacity="0.22"/>
+      <stop offset="1" stop-color="#f0c87a" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="wave" x1="0" x2="1">
+      <stop offset="0" stop-color="#f0c87a" stop-opacity="0"/>
+      <stop offset="0.25" stop-color="#f0c87a" stop-opacity="0.55"/>
+      <stop offset="1" stop-color="#f0c87a" stop-opacity="0.08"/>
+    </linearGradient>
+  </defs>
+  <rect width="1280" height="420" rx="28" fill="url(#bg)"/>
+  <rect width="1280" height="420" rx="28" fill="url(#glow)"/>
+
+  <!-- waveform -->
+  <g fill="url(#wave)">
+    <rect x="430" y="352" width="6" height="16" rx="3"/><rect x="446" y="344" width="6" height="32" rx="3"/>
+    <rect x="462" y="336" width="6" height="48" rx="3"/><rect x="478" y="348" width="6" height="24" rx="3"/>
+    <rect x="494" y="330" width="6" height="60" rx="3"/><rect x="510" y="340" width="6" height="40" rx="3"/>
+    <rect x="526" y="326" width="6" height="68" rx="3"/><rect x="542" y="342" width="6" height="36" rx="3"/>
+    <rect x="558" y="350" width="6" height="20" rx="3"/><rect x="574" y="334" width="6" height="52" rx="3"/>
+    <rect x="590" y="322" width="6" height="76" rx="3"/><rect x="606" y="338" width="6" height="44" rx="3"/>
+    <rect x="622" y="346" width="6" height="28" rx="3"/><rect x="638" y="332" width="6" height="56" rx="3"/>
+    <rect x="654" y="344" width="6" height="32" rx="3"/><rect x="670" y="352" width="6" height="16" rx="3"/>
+    <rect x="686" y="336" width="6" height="48" rx="3"/><rect x="702" y="328" width="6" height="64" rx="3"/>
+    <rect x="718" y="342" width="6" height="36" rx="3"/><rect x="734" y="350" width="6" height="20" rx="3"/>
+    <rect x="750" y="340" width="6" height="40" rx="3"/><rect x="766" y="332" width="6" height="56" rx="3"/>
+    <rect x="782" y="346" width="6" height="28" rx="3"/><rect x="798" y="354" width="6" height="12" rx="3"/>
+    <rect x="814" y="342" width="6" height="36" rx="3"/><rect x="830" y="336" width="6" height="48" rx="3"/>
+    <rect x="846" y="348" width="6" height="24" rx="3"/><rect x="862" y="340" width="6" height="40" rx="3"/>
+    <rect x="878" y="352" width="6" height="16" rx="3"/><rect x="894" y="346" width="6" height="28" rx="3"/>
+    <rect x="910" y="338" width="6" height="44" rx="3"/><rect x="926" y="350" width="6" height="20" rx="3"/>
+    <rect x="942" y="344" width="6" height="32" rx="3"/><rect x="958" y="354" width="6" height="12" rx="3"/>
+    <rect x="974" y="348" width="6" height="24" rx="3"/><rect x="990" y="352" width="6" height="16" rx="3"/>
+    <rect x="1006" y="346" width="6" height="28" rx="3"/><rect x="1022" y="354" width="6" height="12" rx="3"/>
+    <rect x="1038" y="350" width="6" height="20" rx="3"/><rect x="1054" y="355" width="6" height="10" rx="3"/>
+    <rect x="1070" y="352" width="6" height="16" rx="3"/><rect x="1086" y="356" width="6" height="8" rx="3"/>
+  </g>
+
+  <!-- headphones -->
+  <g transform="translate(140 108) scale(0.42)" fill="#f0c87a">
+    <path d="M70,250 C70,110 180,0 330,0 C480,0 590,110 590,250 L542,250 C542,140 455,48 330,48 C205,48 118,140 118,250 Z"/>
+    <rect x="0" y="250" width="140" height="240" rx="40"/>
+    <rect x="520" y="250" width="140" height="240" rx="40"/>
+  </g>
+
+  <text x="470" y="150" font-size="64" font-weight="800" fill="#ffffff" letter-spacing="-1">karakeep-podcast</text>
+  <text x="472" y="200" font-size="27" fill="#e7e5f5">Your read-later list as a private podcast.</text>
+  <text x="472" y="238" font-size="21" fill="#c9c6e6">LLM-polished for listening · Qwen3-TTS on your own GPU</text>
+
+  <!-- pills -->
+  <g font-size="17" font-weight="600">
+    <rect x="472" y="266" width="132" height="36" rx="18" fill="#ffffff" fill-opacity="0.12" stroke="#f0c87a" stroke-opacity="0.6"/>
+    <text x="538" y="290" text-anchor="middle" fill="#ffffff">Bookmark</text>
+    <text x="624" y="291" text-anchor="middle" fill="#f0c87a">→</text>
+    <rect x="644" y="266" width="132" height="36" rx="18" fill="#ffffff" fill-opacity="0.12" stroke="#f0c87a" stroke-opacity="0.6"/>
+    <text x="710" y="290" text-anchor="middle" fill="#ffffff">Script</text>
+    <text x="796" y="291" text-anchor="middle" fill="#f0c87a">→</text>
+    <rect x="816" y="266" width="132" height="36" rx="18" fill="#ffffff" fill-opacity="0.12" stroke="#f0c87a" stroke-opacity="0.6"/>
+    <text x="882" y="290" text-anchor="middle" fill="#ffffff">Voice</text>
+    <text x="968" y="291" text-anchor="middle" fill="#f0c87a">→</text>
+    <rect x="988" y="266" width="132" height="36" rx="18" fill="#f0c87a"/>
+    <text x="1054" y="290" text-anchor="middle" fill="#2a2770">Episode</text>
+  </g>
+</svg>

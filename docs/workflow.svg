@@ -1,0 +1,116 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 720" width="1200" height="720" font-family="Inter, 'DejaVu Sans', Helvetica, Arial, sans-serif">
+  <defs>
+    <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#4b5390"/>
+    </marker>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="130%">
+      <feDropShadow dx="0" dy="3" stdDeviation="5" flood-color="#1e2a91" flood-opacity="0.12"/>
+    </filter>
+    <style>
+      .card { fill: #ffffff; stroke: #d9dbf1; stroke-width: 1.2; filter: url(#sh); }
+      .gpu  { fill: #fff8e8; stroke: #f0c87a; stroke-width: 1.6; filter: url(#sh); }
+      .cloud{ fill: #eef1ff; stroke: #aab4f0; stroke-width: 1.2; filter: url(#sh); }
+      .zone { fill: #f6f6fc; stroke: #c9cbe8; stroke-width: 1.4; stroke-dasharray: 7 5; }
+      .t  { font-size: 17px; font-weight: 700; fill: #1c1f4a; }
+      .s  { font-size: 13.5px; fill: #474c78; }
+      .m  { font-size: 12.5px; fill: #474c78; font-family: 'DejaVu Sans Mono', Menlo, monospace; }
+      .z  { font-size: 12px; font-weight: 700; fill: #7d82b5; letter-spacing: 1.2px; }
+      .n  { font-size: 14px; font-weight: 800; fill: #ffffff; }
+      .line { stroke: #4b5390; stroke-width: 2; fill: none; marker-end: url(#arr); }
+      .dash { stroke: #4b5390; stroke-width: 2; fill: none; stroke-dasharray: 6 5; marker-end: url(#arr); }
+      .lbl { font-size: 12.5px; fill: #5b6094; font-style: italic; }
+      .tag { font-size: 12px; font-weight: 600; fill: #2a2770; }
+    </style>
+  </defs>
+  <rect width="1200" height="720" fill="#ffffff"/>
+  <text x="40" y="52" font-size="26" font-weight="800" fill="#1c1f4a">How karakeep-podcast works</text>
+  <text x="40" y="78" font-size="14.5" fill="#6a6f9c">One bookmark per run, oldest first. Every step runs on your own machines, except the optional ChatGPT polish.</text>
+
+  <!-- server zone -->
+  <rect class="zone" x="290" y="104" width="560" height="590" rx="18"/>
+  <text class="z" x="310" y="128">YOUR SERVER  ·  docker + systemd</text>
+
+  <!-- You -->
+  <rect class="cloud" x="36" y="150" width="222" height="130" rx="14"/>
+  <text class="t" x="58" y="180">You</text>
+  <text class="s" x="58" y="204">save an article or PDF to</text>
+  <text class="s" x="58" y="222">the list “Podcast” or ★ it</text>
+  <rect x="54" y="238" width="104" height="22" rx="11" fill="#f0c87a"/><text class="tag" x="106" y="253" text-anchor="middle">pod-summary</text>
+  <rect x="164" y="238" width="80" height="22" rx="11" fill="#f0c87a"/><text class="tag" x="204" y="253" text-anchor="middle">pod-local</text>
+
+  <!-- Karakeep -->
+  <rect class="card" x="320" y="150" width="250" height="100" rx="14"/>
+  <text class="t" x="340" y="180">Karakeep</text>
+  <text class="s" x="340" y="204">reader HTML · PDF text · tags</text>
+  <text class="m" x="340" y="226">REST API, Bearer key</text>
+  <path class="line" d="M258,200 L318,200"/>
+
+  <!-- Poller -->
+  <rect class="card" x="320" y="290" width="500" height="170" rx="14"/>
+  <circle cx="344" cy="318" r="14" fill="#1e2a91"/><text class="n" x="344" y="323" text-anchor="middle">1</text>
+  <text class="t" x="368" y="324">podcaster.py</text>
+  <text class="m" x="506" y="324">systemd timer, every 5 min</text>
+  <text class="s" x="344" y="354">• extract the readable text, drop menus, comments, sidebars</text>
+  <text class="s" x="344" y="376">• detect language → pick voice (German / English)</text>
+  <text class="s" x="344" y="398">• tags pick the mode: full text, summary, translate, local</text>
+  <text class="s" x="344" y="420">• split into speakable chunks, add a spoken intro + outro</text>
+  <text class="s" x="344" y="442">• state in data/state.json · 3 attempts per item</text>
+  <path class="line" d="M445,250 L445,288"/>
+
+  <!-- LLM -->
+  <rect class="cloud" x="900" y="150" width="260" height="150" rx="14"/>
+  <circle cx="924" cy="178" r="14" fill="#1e2a91"/><text class="n" x="924" y="183" text-anchor="middle">2</text>
+  <text class="t" x="948" y="184">Speech script</text>
+  <text class="s" x="920" y="210">ChatGPT via opencode,</text>
+  <text class="s" x="920" y="230">or Ollama for pod-local</text>
+  <text class="s" x="920" y="256">“5 V” → “five volts”,</text>
+  <text class="s" x="920" y="276">tables &amp; code described</text>
+  <path class="line" d="M820,330 C860,330 860,230 898,230"/>
+  <path class="line" d="M898,265 C870,265 870,365 822,365"/>
+  <text class="lbl" x="836" y="244">raw text</text>
+  <text class="lbl" x="826" y="392">script</text>
+
+  <!-- GPU -->
+  <rect class="gpu" x="900" y="400" width="260" height="170" rx="14"/>
+  <circle cx="924" cy="428" r="14" fill="#c8901e"/><text class="n" x="924" y="433" text-anchor="middle">3</text>
+  <text class="t" x="948" y="434">GPU box</text>
+  <text class="s" x="920" y="460">tts/tts.py · Qwen3-TTS 1.7B</text>
+  <text class="s" x="920" y="480">voice clone from tts/ref/*.wav</text>
+  <text class="s" x="920" y="500">batched rendering</text>
+  <text class="s" x="920" y="520">any CUDA GPU, local or ssh</text>
+  <text class="s" x="920" y="548">→ MP3, loudness −16 LUFS</text>
+  <path class="line" d="M700,460 C720,475 820,470 898,470"/>
+  <text class="lbl" x="742" y="490">ssh / scp (or local)</text>
+  <path class="line" d="M898,540 L792,540"/>
+  <text class="lbl" x="812" y="532">MP3</text>
+
+  <!-- Feed -->
+  <rect class="card" x="320" y="500" width="470" height="80" rx="14"/>
+  <circle cx="344" cy="528" r="14" fill="#1e2a91"/><text class="n" x="344" y="533" text-anchor="middle">4</text>
+  <text class="t" x="368" y="534">data/public/&lt;FEED_TOKEN&gt;/</text>
+  <text class="m" x="344" y="562">feed.xml · cover.png · ep/&lt;id&gt;.mp3</text>
+
+  <!-- nginx -->
+  <rect class="card" x="320" y="610" width="470" height="70" rx="14"/>
+  <circle cx="344" cy="638" r="14" fill="#1e2a91"/><text class="n" x="344" y="643" text-anchor="middle">5</text>
+  <text class="t" x="368" y="644">nginx  podcast-web</text>
+  <text class="s" x="344" y="666">serves only /&lt;token&gt;/… · range requests · noindex</text>
+  <path class="line" d="M555,580 L555,608"/>
+
+  <!-- public -->
+  <rect class="cloud" x="40" y="520" width="210" height="130" rx="14"/>
+  <circle cx="64" cy="548" r="14" fill="#1e2a91"/><text class="n" x="64" y="553" text-anchor="middle">6</text>
+  <text class="t" x="88" y="554">HTTPS</text>
+  <text class="s" x="58" y="580">reverse proxy or tunnel</text>
+  <text class="s" x="58" y="600">(Caddy, NPM, Cloudflare,</text>
+  <text class="s" x="58" y="620">autossh, …)</text>
+  <path class="line" d="M318,645 C280,645 280,600 252,600"/>
+
+  <!-- App -->
+  <rect class="cloud" x="40" y="330" width="210" height="120" rx="14"/>
+  <text class="t" x="58" y="362">Podcast app</text>
+  <text class="s" x="58" y="386">Apple Podcasts, Overcast,</text>
+  <text class="s" x="58" y="406">Pocket Casts, AntennaPod</text>
+  <text class="m" x="58" y="430">…/&lt;token&gt;/feed.xml</text>
+  <path class="line" d="M145,518 L145,452"/>
+</svg>
