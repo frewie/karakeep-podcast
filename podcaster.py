@@ -11,9 +11,11 @@ import email.utils
 import fcntl
 import html
 import json
+import math
 import os
 import re
 import secrets
+import shlex
 import shutil
 import subprocess
 import sys
@@ -32,13 +34,19 @@ STATE_FILE = os.path.join(DATA, "state.json")
 
 def _read_env_file():
     """podcast.env (KEY=value lines) provides defaults for os.environ; real env vars win."""
+    values = {}
     if os.path.exists(ENV_FILE):
         with open(ENV_FILE, encoding="utf-8") as f:
             for line in f:
                 line = line.strip()
                 if line and not line.startswith("#") and "=" in line:
                     k, v = line.split("=", 1)
-                    os.environ.setdefault(k.strip(), v.strip())
+                    values[k.strip()] = v.strip()
+    for k, v in values.items():
+        if k == "FEED_TOKEN" and not os.environ.get(k):
+            os.environ[k] = v
+        else:
+            os.environ.setdefault(k, v)
 
 
 _read_env_file()
@@ -50,6 +58,8 @@ FEED_TITLE = os.environ.get("PODCAST_TITLE", "Karakeep vorgelesen")
 TTS_HOST = os.environ.get("PODCAST_TTS_HOST") or "local"
 TTS_DIR = os.environ.get("PODCAST_TTS_DIR", "podcast-tts")       # relative to $HOME on the TTS host
 TTS_PY = os.environ.get("PODCAST_TTS_PYTHON", "python3")         # python with qwen-tts installed
+TTS_BATCH = os.environ.get("PODCAST_TTS_BATCH", "")
+TTS_MODEL = os.environ.get("PODCAST_TTS_MODEL", "")
 MAX_ATTEMPTS = 3
 # items that failed MAX_ATTEMPTS times get another round of attempts after this many hours (transient
 # problems: TTS host rebooting, LLM quota, crawl not finished); at most RETRY_ROUNDS extra rounds
@@ -73,17 +83,15 @@ def log(*a):
 
 
 def load_env():
-    env = {}
-    with open(ENV_FILE, encoding="utf-8") as f:
-        for line in f:
-            line = line.strip()
-            if line and not line.startswith("#") and "=" in line:
-                k, v = line.split("=", 1)
-                env[k.strip()] = v.strip()
-    if "FEED_TOKEN" not in env:
+    # The token may have been created by another process before we acquired the lock.
+    _read_env_file()
+    env = os.environ.copy()
+    if not env.get("FEED_TOKEN"):
+        # A generated token must survive later polls and reboots.
         env["FEED_TOKEN"] = secrets.token_urlsafe(24)
-        with open(ENV_FILE, "a", encoding="utf-8") as f:
-            f.write(f"FEED_TOKEN={env['FEED_TOKEN']}\n")
+        fd = os.open(ENV_FILE, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+        with os.fdopen(fd, "a", encoding="utf-8") as f:
+            f.write(f"\nFEED_TOKEN={env['FEED_TOKEN']}\n")
     return env
 
 
@@ -370,7 +378,7 @@ LLM_HEADER = """Erste Zeile: „TITEL: “ gefolgt von einem kurzen, sprechbaren
 Zweite Zeile: „QUELLE: “ gefolgt vom sprechbaren Namen des Herausgebers oder der Organisation (z. B. „Bundesamt für Sicherheit in der Informationstechnik“ statt „www.bsi.bund.de“), oder leer, wenn unbekannt.
 Dann eine Leerzeile. """
 LLM_WORKDIR = os.path.join(DATA, "llm-work")
-OPENCODE = os.environ.get("OPENCODE_BIN", os.path.expanduser("~/.opencode/bin/opencode"))
+OPENCODE = os.path.expanduser(os.environ.get("OPENCODE_BIN", "~/.opencode/bin/opencode"))
 
 
 def llm_call(model, prompt, text):
@@ -394,7 +402,7 @@ def llm_call(model, prompt, text):
         elif ev.get("type") == "error" or "error" in ev:
             err = json.dumps(ev.get("error") or ev)[:300]
     text = "".join(out).strip()
-    if not text:
+    if p.returncode or err or not text:
         raise RuntimeError(err or (p.stderr.strip()[-300:] or f"no output, exit {p.returncode}"))
     return text
 
@@ -542,6 +550,7 @@ def llm_polish(title, source, blocks, local=False, translate=False):
     for i, seg in enumerate(segs):
         part = f"Dies ist Teil {i + 1} von {len(segs)} des Textes; setze nahtlos fort, ohne Ein- oder Überleitung." if len(segs) > 1 else ""
         src_text = "\n\n".join(seg)
+        readable_words = sum(len(block.split()) for block in raw_placeholders(seg))
         prompt = LLM_PROMPT.format(title=title, source=source or "unbekannt", part=part,
                                    header=LLM_HEADER if i == 0 else "",
                                    language_rule=LANG_TRANSLATE if translate else LANG_KEEP)
@@ -554,13 +563,17 @@ def llm_polish(title, source, blocks, local=False, translate=False):
                 log(f"  llm {model}: {e}")
                 dead.add(model)  # quota/login problems: don't retry this model for later segments
                 continue
+            segment_meta = {}
+            if i == 0:
+                t = parse_header(t, segment_meta)
             in_w, out_w = len(src_text.split()), len(t.split())
-            if out_w < min(15, in_w) or out_w > in_w * (2.0 if translate else 1.6) + 50:
+            # Full readings may trim clutter and code, but should not collapse into summaries.
+            minimum = max(min(15, readable_words), readable_words * (0.3 if translate else 0.4))
+            if out_w < minimum or out_w > in_w * (2.0 if translate else 1.6) + 50:
                 log(f"  llm {model}: implausible length {out_w} vs {in_w} words, ignored")
                 continue
             log(f"  llm {model}: segment {i + 1}/{len(segs)} {in_w} -> {out_w} words")
-            if i == 0:
-                t = parse_header(t, meta)
+            meta.update(segment_meta)
             result += [x.strip() for x in re.split(r"\n\s*\n", t) if x.strip()]
             ok += 1
             break
@@ -672,6 +685,7 @@ def run(cmd, **kw):
 
 
 LOCAL_TTS = TTS_HOST.lower() in ("local", "localhost", "")
+TTS_PY_COMMAND = "~/" + shlex.quote(TTS_PY[2:]) if TTS_PY.startswith("~/") else shlex.quote(TTS_PY)
 
 
 def tts_shell(cmd):
@@ -680,20 +694,26 @@ def tts_shell(cmd):
 
 
 def tts_available():
-    """True if the TTS host answers and has tts.py; checked before an attempt is used up."""
+    """Check the renderer's prerequisites without loading the model."""
+    checks = (f"cd {shlex.quote(TTS_DIR)} && test -r tts.py && command -v {TTS_PY_COMMAND}"
+              " && command -v timeout && command -v ffmpeg")
+    if TTS_MODEL.startswith("/"):
+        checks += f" && test -r {shlex.quote(TTS_MODEL + '/config.json')}"
     try:
-        subprocess.run(tts_shell(f"test -f {TTS_DIR}/tts.py"), check=True, timeout=60,
+        subprocess.run(tts_shell(checks), check=True, timeout=60,
                        stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
         return True
-    except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as e:
-        log(f"TTS host {TTS_HOST} not ready: {(getattr(e, 'stderr', '') or str(e)).strip()[:200]}")
+    except (OSError, subprocess.CalledProcessError, subprocess.TimeoutExpired) as e:
+        detail = e.stderr if isinstance(e, subprocess.CalledProcessError) else str(e)
+        log(f"TTS host {TTS_HOST} not ready: {(detail or '').strip()[:200] or 'missing renderer or prerequisite'}")
         return False
 
 
 def tts_copy(src, dst, upload):
     """Copy a file to (upload) or from the TTS host; remote paths are relative to $HOME."""
     if LOCAL_TTS:
-        a, b = (src, os.path.expanduser("~/" + dst)) if upload else (os.path.expanduser("~/" + src), dst)
+        home = os.path.expanduser("~")
+        a, b = (src, os.path.join(home, dst)) if upload else (os.path.join(home, src), dst)
         shutil.copyfile(a, b)
     else:
         run(["scp", "-q", *SSH_OPTS, src, f"{TTS_HOST}:{dst}"] if upload else ["scp", "-q", *SSH_OPTS, f"{TTS_HOST}:{src}", dst],
@@ -703,41 +723,67 @@ def tts_copy(src, dst, upload):
 def synthesize(bid, art, out_mp3, voice):
     with tempfile.NamedTemporaryFile("w", suffix=".txt", encoding="utf-8", delete=False) as f:
         f.write(art["body"]); local_txt = f.name
-    remote = f"{TTS_DIR}/jobs/{bid}"
+    job = f"jobs/{secrets.token_hex(16)}"
+    remote = f"{TTS_DIR}/{job}"
+    tmp = out_mp3 + ".part"
     try:
-        run(tts_shell(f"mkdir -p {TTS_DIR}/jobs"))
+        run(tts_shell(f"mkdir -p {shlex.quote(TTS_DIR)}/jobs"), timeout=60)
         tts_copy(local_txt, f"{remote}.txt", upload=True)
         log(f"TTS {bid}: {art['words']} words, {art['lang']}, voice {voice}, host {TTS_HOST}")
-        p = subprocess.Popen(tts_shell(f"cd {TTS_DIR} && {TTS_PY} tts.py jobs/{bid}.txt jobs/{bid}.mp3 {art['lang']} {voice} 2>&1"),
+        limit = math.ceil(1200 + art["words"] * 1.2)
+        options = [f"{name}={value}" for name, value in (("TTS_BATCH", TTS_BATCH), ("TTS_MODEL", TTS_MODEL)) if value]
+        args = shlex.join([*options, "timeout", "-k", "15s", f"{limit}s"])
+        renderer_args = shlex.join(["tts.py", f"{job}.txt", f"{job}.mp3", art["lang"], voice])
+        command = f"cd {shlex.quote(TTS_DIR)} && exec env {args} {TTS_PY_COMMAND} {renderer_args} 2>&1"
+        p = subprocess.Popen(tts_shell(command),
                              stdout=subprocess.PIPE, text=True)
-        # generous deadline (rendering runs at ~0.75x real time, ~150 spoken words per minute)
-        limit = 1200 + art["words"] * 1.2
-        watchdog = threading.Timer(limit, p.kill)
+        timed_out = threading.Event()
+
+        def kill_on_timeout():
+            timed_out.set()
+            p.kill()
+
+        # Backstop if SSH stays open after the renderer's own deadline.
+        watchdog = threading.Timer(limit + 30, kill_on_timeout)
         watchdog.start()
         duration = None
-        for line in p.stdout:
-            line = line.rstrip()
-            if line.startswith("DURATION "):
-                duration = float(line.split()[1])
-            if line.startswith(("model", "DURATION", "total", "Traceback")) or "Error" in line \
-                    or re.search(r"chunk (\d+)/", line) and int(re.search(r"chunk (\d+)/", line).group(1)) % 40 == 0:
-                log("  tts:", line)
-        rc = p.wait()
-        timed_out = not watchdog.is_alive()
-        watchdog.cancel()
-        if timed_out:
-            raise RuntimeError(f"tts.py killed after {limit:.0f}s timeout")
-        if rc != 0 or duration is None:
+        try:
+            with p.stdout:
+                for line in p.stdout:
+                    line = line.rstrip()
+                    if line.startswith("DURATION "):
+                        duration = float(line.split()[1])
+                    progress = re.search(r"chunk (\d+)/", line)
+                    if line.startswith(("model", "DURATION", "total", "Traceback", "Reducing TTS batch")) or "Error" in line \
+                            or progress and int(progress.group(1)) % 40 == 0:
+                        log("  tts:", line)
+            rc = p.wait()
+        finally:
+            watchdog.cancel()
+            if p.poll() is None:
+                p.kill()
+                p.wait()
+        if timed_out.is_set() or rc in (124, 137):
+            raise RuntimeError(f"tts.py killed after {limit}s timeout")
+        if rc != 0 or duration is None or not math.isfinite(duration) or duration <= 0:
             raise RuntimeError(f"tts.py failed (exit {rc})")
-        tmp = out_mp3 + ".part"
         tts_copy(f"{remote}.mp3", tmp, upload=False)
+        if not os.path.getsize(tmp):
+            raise RuntimeError("tts.py produced an empty MP3")
         os.replace(tmp, out_mp3)
         return duration
     finally:
         os.unlink(local_txt)
-        # also stops a renderer left running by a dropped connection or timeout ([t] avoids matching pkill itself)
-        subprocess.run(tts_shell(f"pkill -f '[t]ts.py jobs/{bid}.txt' ; rm -f {remote}.txt {remote}.mp3"),
-                       check=False, timeout=120, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        try:
+            os.unlink(tmp)
+        except FileNotFoundError:
+            pass
+        try:
+            paths = shlex.join([f"{remote}.txt", f"{remote}.mp3"])
+            subprocess.run(tts_shell(f"rm -f -- {paths}"), check=True, timeout=30,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except (OSError, subprocess.SubprocessError):
+            log(f"TTS {bid}: could not remove temporary files on {TTS_HOST}")
 
 
 # ---------------------------------------------------------------- feed
@@ -795,17 +841,105 @@ def write_feed(state, pubdir, base):
 
 # ---------------------------------------------------------------- main
 
+def process_once(env, state, pubdir, save):
+    """Process at most one pending item."""
+    now_dt = dt.datetime.now(dt.timezone.utc)
+    now = now_dt.isoformat(timespec="seconds")
+    for k, e in state.items():  # give failed items another round after a cool-down
+        if k.startswith("_") or not isinstance(e, dict) or e.get("status") == "done":
+            continue
+        if not e.get("failed_at"):
+            continue
+        if e.get("attempts", 0) >= MAX_ATTEMPTS and e.get("rounds", 0) < RETRY_ROUNDS and \
+                now_dt - dt.datetime.fromisoformat(e["failed_at"]) > dt.timedelta(hours=RETRY_HOURS):
+            e["attempts"], e["rounds"] = 0, e.get("rounds", 0) + 1
+            log(f"{k}: retry round {e['rounds']} after earlier failure: {str(e.get('error'))[:120]}")
+    pending = []
+    cooling_down = exhausted = 0
+    for bookmark in candidates(env, state):
+        entry = state.get(bookmark["id"], {})
+        if entry.get("status") == "done":
+            continue
+        # Older versions could leave an exhausted entry without a failure timestamp.
+        if entry.get("attempts", 0) < MAX_ATTEMPTS or not entry.get("failed_at"):
+            pending.append(bookmark)
+        elif entry.get("rounds", 0) < RETRY_ROUNDS:
+            cooling_down += 1
+        else:
+            exhausted += 1
+    seen = state.setdefault("_first_seen", {})
+    for b in pending:
+        seen.setdefault(b["id"], now)
+    pending.sort(key=lambda b: (seen[b["id"]], b.get("createdAt") or ""))
+    log(f"{len(pending)} pending, {cooling_down} cooling down, {exhausted} out of retries")
+    save()  # persists _first_seen even when nothing is processed
+    voices = {lang: env.get(key) or VOICE_DEFAULTS.get(lang) for lang, key in VOICE_KEYS.items()}
+    free_gb = shutil.disk_usage(pubdir).free / 1e9
+    if pending and free_gb < MIN_FREE_GB:
+        log(f"only {free_gb:.1f} GB free, not rendering")
+        pending = []
+    if pending and not tts_available():  # don't burn attempts while the TTS host is down
+        pending = []
+    for item in pending:  # first item that isn't deferred gets processed, one per run
+        bid = item["id"]
+        entry = state.setdefault(bid, {"id": bid, "attempts": 0})
+        attempts = min(entry.get("attempts", 0) + 1, MAX_ATTEMPTS)
+        try:
+            art = article_text(api(env, f"/bookmarks/{bid}?includeContent=true"), voices=voices)
+            if art is None:
+                entry.update(status="failed", error="no readable article text (crawl failed?)", attempts=MAX_ATTEMPTS,
+                             failed_at=dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"))
+                log(f"{bid}: no text, skipped")
+            else:
+                voice = voices.get(art["lang"])
+                if not voice:
+                    raise Deferred(f"no voice configured for {art['lang']}")
+                os.makedirs(os.path.join(DATA, "texts"), exist_ok=True)
+                with open(os.path.join(DATA, "texts", f"{bid}.txt"), "w", encoding="utf-8") as f:
+                    f.write(art["body"])
+                fname = f"{bid}.mp3"
+                dur = synthesize(bid, art, os.path.join(pubdir, "ep", fname), voice)
+                entry.update(status="done", file=fname, duration=dur, error=None, voice=voice, attempts=attempts,
+                             published=dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),
+                             **{k: art[k] for k in ("title", "source", "url", "lang", "words", "excerpt", "polished", "local", "translated", "summary")})
+                entry.pop("failed_at", None)
+                log(f"{bid}: done, {fmt_dur(dur)}")
+        except Deferred as e:
+            entry.update(status="deferred", error=str(e))
+            entry.pop("failed_at", None)
+            log(f"{bid}: deferred ({e})")
+            save()
+            continue
+        except Exception as e:  # keep going next run; attempts limit stops retry loops
+            entry.update(status="failed", error=str(e)[:500], attempts=attempts,
+                         failed_at=dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"))
+            log(f"{bid}: FAILED {e}")
+        save()
+        break
+
+
 def main():
+    import argparse
+    parser = argparse.ArgumentParser(description="karakeep-podcast: Karakeep bookmarks -> podcast")
+    parser.add_argument("--rebuild-feed", action="store_true", help="Only rebuild the RSS feed")
+    args = parser.parse_args()
+
     os.makedirs(DATA, exist_ok=True)
-    lock = open(os.path.join(DATA, ".lock"), "w")
-    try:  # a manual run while the timer's run is busy would race on state.json
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except BlockingIOError:
-        log("another run is active, exiting")
-        return
-    env = load_env()
+    with open(os.path.join(DATA, ".lock"), "a") as lock:
+        try:  # a manual run while the timer's run is busy would race on state.json
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            log("another run is active, exiting")
+            return
+        poll(args.rebuild_feed)
+
+
+def poll(rebuild_feed):
     if not PUBLIC_URL:
         sys.exit("PODCAST_PUBLIC_URL is not set (podcast.env), e.g. https://podcast.example.org")
+    env = load_env()
+    if not rebuild_feed and not env.get("KARAKEEP_API_KEY"):
+        sys.exit("KARAKEEP_API_KEY is not set (podcast.env)")
     token = env["FEED_TOKEN"]
     pubdir = os.path.join(DATA, "public", token)
     os.makedirs(os.path.join(pubdir, "ep"), exist_ok=True)
@@ -813,76 +947,22 @@ def main():
     if not os.path.exists(os.path.join(pubdir, "cover.png")) and os.path.exists(cover):
         shutil.copyfile(cover, os.path.join(pubdir, "cover.png"))  # replace the file in pubdir to use your own
     base = f"{PUBLIC_URL}/{token}/"
-    state = json.load(open(STATE_FILE)) if os.path.exists(STATE_FILE) else {}
+    try:
+        with open(STATE_FILE, encoding="utf-8") as f:
+            state = json.load(f)
+    except FileNotFoundError:
+        state = {}
 
     def save():
-        with open(STATE_FILE + ".tmp", "w") as f:
+        with open(STATE_FILE + ".tmp", "w", encoding="utf-8") as f:
             json.dump(state, f, indent=1, ensure_ascii=False)
         os.replace(STATE_FILE + ".tmp", STATE_FILE)
 
-    if "--rebuild-feed" not in sys.argv:
-        now_dt = dt.datetime.now(dt.timezone.utc)
-        for k, e in state.items():  # give failed items another round after a cool-down
-            if k.startswith("_") or not isinstance(e, dict) or e.get("status") != "failed" or not e.get("failed_at"):
-                continue
-            if e.get("attempts", 0) >= MAX_ATTEMPTS and e.get("rounds", 0) < RETRY_ROUNDS and \
-                    now_dt - dt.datetime.fromisoformat(e["failed_at"]) > dt.timedelta(hours=RETRY_HOURS):
-                e["attempts"], e["rounds"] = 0, e.get("rounds", 0) + 1
-                log(f"{k}: retry round {e['rounds']} after earlier failure: {str(e.get('error'))[:120]}")
-        pending = [b for b in candidates(env, state)
-                   if state.get(b["id"], {}).get("status") != "done"
-                   and state.get(b["id"], {}).get("attempts", 0) < MAX_ATTEMPTS]
-        now = dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
-        seen = state.setdefault("_first_seen", {})
-        for b in pending:
-            seen.setdefault(b["id"], now)
-        pending.sort(key=lambda b: (seen[b["id"]], b.get("createdAt") or ""))
-        log(f"{len(pending)} pending")
-        save()  # persists _first_seen even when nothing is processed
-        voices = {lang: env.get(key) or VOICE_DEFAULTS.get(lang) for lang, key in VOICE_KEYS.items()}
-        free_gb = shutil.disk_usage(pubdir).free / 1e9
-        if pending and free_gb < MIN_FREE_GB:
-            log(f"only {free_gb:.1f} GB free, not rendering")
-            pending = []
-        if pending and not tts_available():  # don't burn attempts while the TTS host is down
-            pending = []
-        for item in pending:  # first item that isn't deferred gets processed, one per run
-            bid = item["id"]
-            entry = state.setdefault(bid, {"id": bid, "attempts": 0})
-            entry["attempts"] += 1
-            save()
-            try:
-                art = article_text(api(env, f"/bookmarks/{bid}?includeContent=true"), voices=voices)
-                if art is None:
-                    entry.update(status="failed", error="no readable article text (crawl failed?)", failed_at=now,
-                                 attempts=MAX_ATTEMPTS)
-                    log(f"{bid}: no text, skipped")
-                else:
-                    voice = voices.get(art["lang"])
-                    if not voice:
-                        raise Deferred(f"no voice configured for {art['lang']}")
-                    os.makedirs(os.path.join(DATA, "texts"), exist_ok=True)
-                    with open(os.path.join(DATA, "texts", f"{bid}.txt"), "w", encoding="utf-8") as f:
-                        f.write(art["body"])
-                    fname = f"{bid}.mp3"
-                    dur = synthesize(bid, art, os.path.join(pubdir, "ep", fname), voice)
-                    entry.update(status="done", file=fname, duration=dur, error=None, voice=voice,
-                                 published=dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),
-                                 **{k: art[k] for k in ("title", "source", "url", "lang", "words", "excerpt", "polished", "local", "translated", "summary")})
-                    log(f"{bid}: done, {fmt_dur(dur)}")
-            except Deferred as e:
-                entry["attempts"] -= 1
-                entry.update(status="deferred", error=str(e))
-                log(f"{bid}: deferred ({e})")
-                save()
-                continue
-            except Exception as e:  # keep going next run; attempts limit stops retry loops
-                entry.update(status="failed", error=str(e)[:500],
-                             failed_at=dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"))
-                log(f"{bid}: FAILED {e}")
-            save()
-            break
-    write_feed(state, pubdir, base)
+    try:
+        if not rebuild_feed:
+            process_once(env, state, pubdir, save)
+    finally:
+        write_feed(state, pubdir, base)
 
 
 if __name__ == "__main__":

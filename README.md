@@ -115,13 +115,19 @@ Point your HTTPS reverse proxy for `PODCAST_PUBLIC_URL` at `http://127.0.0.1:300
 
 ```bash
 python3 podcaster.py                 # one run: queues bookmarks, renders the oldest, writes the feed
-cp systemd/* ~/.config/systemd/user/ && systemctl --user daemon-reload
+mkdir -p ~/.config/systemd/user
+cp systemd/podcast-poller.{service,timer} ~/.config/systemd/user/
+systemctl --user daemon-reload
 systemctl --user enable --now podcast-poller.timer
 loginctl enable-linger "$USER"       # keep the timer running when you're logged out
 ```
 
 The unit files assume the repo lives in `~/karakeep-podcast`. Adjust `WorkingDirectory` and
-`ExecStart` if it doesn't.
+`ExecStart` in the installed service if it doesn't. The user timer triggers a poll after startup
+and catches up on missed schedules; each poll checks Karakeep again and processes at most one
+bookmark. If you update an already enabled timer, restart it after `daemon-reload` to use the new schedule.
+For startup without a login, enable Docker at boot and configure your HTTPS proxy or tunnel
+to start automatically too. SSH to a remote renderer or tunnel host must work without prompts.
 
 **4. Subscribe.** Your feed URL is `PODCAST_PUBLIC_URL/<FEED_TOKEN>/feed.xml`. The token is
 generated on the first run and written to `podcast.env`.
@@ -142,6 +148,8 @@ Everything is set in `podcast.env`; see [`podcast.env.example`](podcast.env.exam
 | `PODCAST_TTS_HOST` | `local` | ssh alias of the GPU host, or `local` |
 | `PODCAST_TTS_DIR` | `podcast-tts` | `tts/` folder on the TTS host, relative to `$HOME` |
 | `PODCAST_TTS_PYTHON` | `python3` | Python interpreter with `qwen-tts` installed |
+| `PODCAST_TTS_BATCH` | unset | Override the initial batch size on the TTS host; lower it if the GPU is shared. |
+| `PODCAST_TTS_MODEL` | unset | Override the renderer's model ID or use an absolute path to a local model snapshot for offline rendering. |
 | `VOICE_DE` / `VOICE_EN` | `de_thorsten` / `en_hifi9136` | Voice per language (`tts/ref/<name>.wav`) |
 | `PODCAST_LLM_MODELS` | `openai/gpt-6.1-terra,openai/gpt-6-luna` | Models tried in order: opencode model ids (`opencode models`) or `ollama/<model>`. Leave empty for no polishing. |
 | `OPENCODE_BIN` | `~/.opencode/bin/opencode` | Path to opencode |
@@ -152,7 +160,7 @@ Everything is set in `podcast.env`; see [`podcast.env.example`](podcast.env.exam
 | `PODCAST_TITLE` | `Karakeep vorgelesen` | Podcast title shown in the app |
 | `PODCAST_RETRY_HOURS` / `PODCAST_RETRY_ROUNDS` | `12` / `3` | Failed items get another 3 attempts after this cool-down, at most this many times |
 | `PODCAST_MIN_FREE_GB` | `2` | Don't render when the disk is this full |
-| `TTS_BATCH`, `TTS_DEVICE` (TTS host env) | `8`, `cuda:0` | Chunks per batch, torch device |
+| `TTS_BATCH`, `TTS_DEVICE` (TTS host env) | `8`, `cuda:0` | Initial chunks per batch (reduced on supported GPU allocation errors), torch device |
 
 **Cover art:** on the first run, `docs/cover.png` is copied to `data/public/<FEED_TOKEN>/cover.png`.
 Replace that file with your own square PNG (1400×1400 or larger).
@@ -171,6 +179,7 @@ Only clone voices you have the right to use.
 
 ```bash
 journalctl --user -u podcast-poller.service -f              # live log
+systemctl --user list-timers podcast-poller.timer           # next scheduled run
 systemctl --user start podcast-poller.service --no-block    # run now
 python3 podcaster.py --rebuild-feed                         # only rewrite feed.xml
 ```
@@ -184,10 +193,11 @@ python3 podcaster.py --rebuild-feed                         # only rewrite feed.
 - **Read along.** The final spoken script of every episode is in `data/texts/<id>.txt`.
 - **Failures.** Errors are recorded per item in `data/state.json`, with 3 attempts per round and
   another round after `PODCAST_RETRY_HOURS`. Before an attempt is used up, the poller checks that the
-  TTS host answers over ssh. A rebooting or offline GPU box just delays the queue. Items whose
-  language has no voice are `deferred` and don't use up attempts.
-- **Robustness.** ssh/scp run with `BatchMode` and keep-alives, every rendering job has a deadline
-  scaled to its length, a lock file prevents overlapping runs, and the nginx container runs
+  renderer and its prerequisites are available. An interrupted poll does not spend an attempt.
+  Items whose language has no voice are `deferred` and don't use up attempts. A successful poll can still have
+  failed bookmarks: the journal reports pending, cooling-down and exhausted counts separately.
+- **Robustness.** ssh/scp run with `BatchMode` and keep-alives, every rendering job is bounded by
+  `timeout` on the TTS host, a lock file prevents overlapping runs, and the nginx container runs
   read-only with all but four capabilities dropped.
 
 ## Good to know

@@ -1,4 +1,10 @@
 # secrets + generated data
 podcast.env
+podcast.env.*
+!podcast.env.example
+.env
+.env.*
 data/
+*.bak
+*.bak-*
 __pycache__/

@@ -32,6 +32,8 @@ prompt = model.create_voice_clone_prompt(
 print(f"model loaded in {time.time() - t0:.0f}s, {total} chunks", flush=True)
 
 BATCH = int(os.environ.get("TTS_BATCH", "8"))  # GPU is underused at batch 1 (Python-bound); 8 ≈ 6x faster
+if BATCH < 1:
+    raise ValueError("TTS_BATCH must be positive")
 
 # flatten chunks, remember the pause after each; batch similar lengths together, then restore order
 items = []
@@ -41,11 +43,20 @@ for para in paras:
 order = sorted(range(len(items)), key=lambda i: len(items[i][0]))
 wav_by_idx, sr, done = {}, 24000, 0
 single = prompt if not isinstance(prompt, list) else prompt[:1]
-for k in range(0, len(order), BATCH):
-    idx = order[k:k + BATCH]
+batch_size = BATCH
+while done < total:
+    idx = order[done:done + batch_size]
     texts = [items[i][0] for i in idx]
     pr = single * len(idx) if isinstance(single, list) else single
-    wavs, sr = model.generate_voice_clone(text=texts, language=[lang] * len(idx), voice_clone_prompt=pr)
+    try:
+        wavs, sr = model.generate_voice_clone(text=texts, language=[lang] * len(idx), voice_clone_prompt=pr)
+    except RuntimeError as e:
+        message = str(e).lower()
+        if len(idx) == 1 or not ("cuda out of memory" in message or "cublas_status_alloc_failed" in message):
+            raise
+        batch_size = len(idx) // 2
+        print(f"Reducing TTS batch to {batch_size} after a GPU allocation failure", flush=True)
+        continue
     for i, w in zip(idx, wavs):
         wav_by_idx[i] = np.asarray(w, np.float32).reshape(-1)
     done += len(idx)

@@ -1,16 +1,16 @@
 # Install: adjust the paths if you cloned somewhere else than ~/karakeep-podcast, then
-#   cp systemd/* ~/.config/systemd/user/ && systemctl --user daemon-reload
+#   cp systemd/podcast-poller.{service,timer} ~/.config/systemd/user/
+#   systemctl --user daemon-reload
 #   systemctl --user enable --now podcast-poller.timer
 #   loginctl enable-linger $USER   # keep running without an open session
 [Unit]
 Description=karakeep-podcast: turn new Karakeep bookmarks into podcast episodes
-After=network-online.target
 
 [Service]
 Type=oneshot
 WorkingDirectory=%h/karakeep-podcast
 ExecStart=/usr/bin/python3 %h/karakeep-podcast/podcaster.py
-# backstop only: tts.py has its own per-episode deadline
+# Backstop for the entire poll, including text preparation and remote TTS.
 TimeoutStartSec=8h
 NoNewPrivileges=yes
 PrivateTmp=yes
